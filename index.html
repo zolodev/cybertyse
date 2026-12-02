@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Rebooting</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        background: #0b0420;
+        overflow: hidden;
+        touch-action: none;
+      }
+
+      svg {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        cursor: crosshair;
+      }
+    </style>
+  </head>
+
+  <body>
+    <svg
+      id="scene"
+      xmlns="http://www.w3.org/2000/svg"
+      shape-rendering="crispEdges"
+    >
+      <defs>
+        <!-- 80-tals solnedgångsgradient för texten -->
+        <linearGradient
+          id="sunset"
+          gradientUnits="userSpaceOnUse"
+          x1="0"
+          y1="0"
+          x2="0"
+          y2="1"
+        >
+          <stop offset="0" stop-color="#fff35c" />
+          <stop offset="0.45" stop-color="#ff9a3c" />
+          <stop offset="0.55" stop-color="#ff3c8e" />
+          <stop offset="1" stop-color="#b03cff" />
+        </linearGradient>
+        <!-- Scanlines -->
+        <pattern id="scan" width="4" height="4" patternUnits="userSpaceOnUse">
+          <rect width="4" height="2" fill="rgba(0,0,0,0.25)" />
+        </pattern>
+      </defs>
+      <g id="stars"></g>
+      <g id="title"></g>
+      <g id="subtitle"></g>
+      <rect
+        width="100%"
+        height="100%"
+        fill="url(#scan)"
+        pointer-events="none"
+      />
+    </svg>
+
+    <script>
+      // ===== Inställningar =====
+      const TEXT = (
+        new URLSearchParams(location.search).get("t") || "Rebooting…"
+      ).replace(/…/g, "...");
+      const SUBTEXT = "PLEASE WAIT";
+      const STAR_COUNT = 22; // ca 10 % av tidigare 220
+      const STAR_COLORS = ["#ffffff", "#7df9ff", "#ff6ec7", "#fff35c"];
+
+      // ===== 5x7 pixelfont =====
+      const FONT = {
+        A: "01110100011000111111100011000110001",
+        B: "11110100011000111110100011000111110",
+        C: "01110100011000010000100001000101110",
+        D: "11110100011000110001100011000111110",
+        E: "11111100001000011110100001000011111",
+        F: "11111100001000011110100001000010000",
+        G: "01110100011000010111100011000101111",
+        H: "10001100011000111111100011000110001",
+        I: "01110001000010000100001000010001110",
+        J: "00111000100001000010000101001001100",
+        K: "10001100101010011000101001001010001",
+        L: "10000100001000010000100001000011111",
+        M: "10001110111010110101100011000110001",
+        N: "10001100011100110101100111000110001",
+        O: "01110100011000110001100011000101110",
+        P: "11110100011000111110100001000010000",
+        Q: "01110100011000110001101011001001101",
+        R: "11110100011000111110101001001010001",
+        S: "01111100001000001110000010000111110",
+        T: "11111001000010000100001000010000100",
+        U: "10001100011000110001100011000101110",
+        V: "10001100011000110001100010101000100",
+        W: "10001100011000110101101011010101010",
+        X: "10001100010101000100010101000110001",
+        Y: "10001100010101000100001000010000100",
+        Z: "11111000010001000100010001000011111",
+        Å: "00100011101000110001111111000110001",
+        Ä: "01010000000111010001111111000110001",
+        Ö: "01010000000111010001100011000101110",
+        0: "01110100011001110101110011000101110",
+        1: "00100011000010000100001000010001110",
+        2: "01110100010000100010001000100011111",
+        3: "11111000100010000010000011000101110",
+        4: "00010001100101010010111110001000010",
+        5: "11111100001111000001000011000101110",
+        6: "00110010001000011110100011000101110",
+        7: "11111000010001000100010000100001000",
+        8: "01110100011000101110100011000101110",
+        9: "01110100011000101111000010001001100",
+        "!": "00100001000010000100001000000000100",
+        ".": "00000000000000000000000000110001100",
+        "-": "00000000000000011111000000000000000",
+        " ": "00000000000000000000000000000000000",
+      };
+
+      const NS = "http://www.w3.org/2000/svg";
+      const svg = document.getElementById("scene");
+      const starLayer = document.getElementById("stars");
+      const titleLayer = document.getElementById("title");
+      const subLayer = document.getElementById("subtitle");
+      const grad = document.getElementById("sunset");
+
+      let W = 0,
+        H = 0,
+        PX = 4; // PX = storlek på en "pixel"
+      let letters = []; // bokstavsgrupper för vågrörelsen
+      let stars = [];
+      let mouse = null; // null tills användaren rör pekaren
+      let dir = { x: 1, y: 0 },
+        speed = 2; // utjämnad riktning/hastighet
+
+      function el(tag, attrs, parent) {
+        const n = document.createElementNS(NS, tag);
+        for (const k in attrs) n.setAttribute(k, attrs[k]);
+        if (parent) parent.appendChild(n);
+        return n;
+      }
+
+      // Bygger en textrad av pixel-rects. Returnerar bokstavsgrupperna.
+      function drawText(layer, str, scale, cx, cy, opts) {
+        layer.innerHTML = "";
+        const chars = [...str.toUpperCase()];
+        const charW = 6 * scale; // 5 pixlar + 1 mellanrum
+        const totalW = chars.length * charW - scale;
+        const x0 = Math.round(cx - totalW / 2);
+        const y0 = Math.round(cy - 3.5 * scale);
+        const groups = [];
+
+        chars.forEach((ch, i) => {
+          const bits = FONT[ch] || FONT[" "];
+          const g = el("g", {}, layer);
+          const shadow = el("g", { fill: opts.shadow }, g);
+          const face = el("g", { fill: opts.fill }, g);
+          for (let p = 0; p < 35; p++) {
+            if (bits[p] !== "1") continue;
+            const x = x0 + i * charW + (p % 5) * scale;
+            const y = y0 + Math.floor(p / 5) * scale;
+            const off = opts.shadowOffset;
+            el(
+              "rect",
+              { x: x + off, y: y + off, width: scale, height: scale },
+              shadow,
+            );
+            el("rect", { x, y, width: scale, height: scale }, face);
+          }
+          groups.push(g);
+        });
+        return { groups, y0, height: 7 * scale };
+      }
+
+      function layout() {
+        W = innerWidth;
+        H = innerHeight;
+        svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+        // Skala titeln så den får plats (~85 % av bredden)
+        const len = Math.max([...TEXT].length, 1);
+        const titleScale = Math.max(2, Math.floor((W * 0.85) / (len * 6)));
+        const scale = Math.min(titleScale, Math.floor(H / 14));
+        PX = Math.max(2, Math.floor(scale / 3));
+
+        const t = drawText(titleLayer, TEXT, scale, W / 2, H / 2, {
+          fill: "url(#sunset)",
+          shadow: "#2a0a5e",
+          shadowOffset: Math.max(2, Math.floor(scale / 2)),
+        });
+        letters = t.groups;
+        grad.setAttribute("y1", t.y0);
+        grad.setAttribute("y2", t.y0 + t.height);
+
+        const subScale = Math.max(2, Math.floor(scale / 3));
+        drawText(
+          subLayer,
+          SUBTEXT,
+          subScale,
+          W / 2,
+          H / 2 + t.height + subScale * 6,
+          {
+            fill: "#7df9ff",
+            shadow: "#1b3a8a",
+            shadowOffset: Math.max(1, Math.floor(subScale / 2)),
+          },
+        );
+
+        initStars();
+      }
+
+      function initStars() {
+        starLayer.innerHTML = "";
+        stars = [];
+        for (let i = 0; i < STAR_COUNT; i++) {
+          const depth = 1 + Math.floor(Math.random() * 3); // 1 = långt bort, 3 = nära
+          const s = {
+            x: Math.random() * W,
+            y: Math.random() * H,
+            depth,
+            node: el(
+              "rect",
+              {
+                width: PX * depth,
+                height: PX * depth,
+                fill: STAR_COLORS[
+                  Math.floor(Math.random() * STAR_COLORS.length)
+                ],
+                opacity: 0.35 + depth * 0.2,
+              },
+              starLayer,
+            ),
+          };
+          stars.push(s);
+        }
+      }
+
+      // Pointer events = funkar för både mus och touch
+      svg.addEventListener("pointermove", (e) => {
+        mouse = { x: e.clientX, y: e.clientY };
+      });
+      svg.addEventListener("pointerdown", (e) => {
+        mouse = { x: e.clientX, y: e.clientY };
+      });
+
+      function tick(t) {
+        // Målriktning: från mitten mot pekaren. Längre bort = snabbare.
+        let target = { x: 1, y: 0 },
+          targetSpeed = 2;
+        if (mouse) {
+          const dx = mouse.x - W / 2,
+            dy = mouse.y - H / 2;
+          const dist = Math.hypot(dx, dy) || 1;
+          target = { x: dx / dist, y: dy / dist };
+          targetSpeed = 1 + (dist / Math.hypot(W / 2, H / 2)) * 10;
+        }
+        // Mjuk övergång så stjärnorna svänger istället för att hoppa
+        dir.x += (target.x - dir.x) * 0.05;
+        dir.y += (target.y - dir.y) * 0.05;
+        speed += (targetSpeed - speed) * 0.05;
+
+        for (const s of stars) {
+          s.x += dir.x * speed * s.depth;
+          s.y += dir.y * speed * s.depth;
+          const size = PX * s.depth;
+          if (s.x < -size) s.x += W + size;
+          else if (s.x > W) s.x -= W + size;
+          if (s.y < -size) s.y += H + size;
+          else if (s.y > H) s.y -= H + size;
+          // Snäpp till pixelrutnätet för 8-bitarskänsla
+          s.node.setAttribute("x", Math.round(s.x / PX) * PX);
+          s.node.setAttribute("y", Math.round(s.y / PX) * PX);
+        }
+
+        requestAnimationFrame(tick);
+      }
+
+      addEventListener("resize", layout);
+      layout();
+      requestAnimationFrame(tick);
+    </script>
+  </body>
+</html>
